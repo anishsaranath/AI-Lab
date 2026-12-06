@@ -1,101 +1,125 @@
-import itertools
-import re
 
-def parse_negations(expr):
-    while "'" in expr:
-        match = re.search(r'(\b[a-zA-Z_][a-zA-Z0-9_]*\b|\([^)]+\))\'', expr)
-        if not match:
-            break
-        target = match.group(1)
-        full_match = match.group(0)
-        expr = expr.replace(full_match, f"(not ({target}))")
-    return expr
+import random
+import math
 
-def parse_biconditionals(expr):
-    while "<=>" in expr:
-        pattern = r'([^()<>=\-]+|\([^)]+\))\s*<=>\s*([^()<>=\-]+|\([^)]+\))'
-        match = re.search(pattern, expr)
-        if not match:
-            break
-        left = match.group(1).strip()
-        right = match.group(2).strip()
-        replacement = f"((not ({left}) or ({right})) and (not ({right}) or ({left})))"
-        expr = expr.replace(match.group(0), replacement)
-    return expr
 
-def parse_implications(expr):
-    while "=>" in expr:
-        pattern = r'([^()<>=\-]+|\([^)]+\))\s*=>\s*([^()<>=\-]+|\([^)]+\))'
-        match = re.search(pattern, expr)
-        if not match:
-            break
-        left = match.group(1).strip()
-        right = match.group(2).strip()
-        replacement = f"(not ({left}) or ({right}))"
-        expr = expr.replace(match.group(0), replacement)
-    return expr
+def initial_state(n):
+    return [random.randint(0, n - 1) for _ in range(n)]
 
-def extract_variables(kb_expr, alpha_expr):
-    clean_kb = kb_expr.replace("<=>", " ").replace("=>", " ").replace("'", " ")
-    clean_alpha = alpha_expr.replace("<=>", " ").replace("=>", " ").replace("'", " ")
-    vars_set = set(re.findall(r'\b[a-zA-Z_][a-zA-Z0-9_]*\b', clean_kb + " " + clean_alpha))
-    reserved = {'and', 'or', 'not', 'True', 'False'}
-    return sorted(list(vars_set - reserved))
 
-def pythonize_expression(expr):
-    expr = parse_negations(expr)
-    expr = parse_biconditionals(expr)
-    expr = parse_implications(expr)
-    expr = re.sub(r'\band\b', ' and ', expr, flags=re.IGNORECASE)
-    expr = re.sub(r'\bor\b', ' or ', expr, flags=re.IGNORECASE)
-    expr = re.sub(r'\bnot\b', ' not ', expr, flags=re.IGNORECASE)
-    return expr
+def compute_cost(state):
+    n = len(state)
+    conflicts = 0
 
-def evaluate_expression(expr, assignment):
-    local_env = {var: bool(val) for var, val in assignment.items()}
-    safe_expr = pythonize_expression(expr)
-    try:
-        return 1 if eval(safe_expr, {"__builtins__": None}, local_env) else 0
-    except Exception:
-        return 0
+    for i in range(n):
+        for j in range(i + 1, n):
+            if state[i] == state[j] or abs(state[i] - state[j]) == abs(i - j):
+                conflicts += 1
 
-def check_entailment():
-    print("Enter expressions using variables and operators (and, or, =>, <=>, ').")
-    kb_input = input("Enter Knowledge Base (KB) expression: ")
-    alpha_input = input("Enter Query (alpha) expression: ")
-    
-    variables = extract_variables(kb_input, alpha_input)
-    
-    if not variables:
-        print("No variables found in the expressions.")
+    return conflicts
+
+
+def random_neighbour(state):
+    next_state = state.copy()
+
+    col = random.randint(0, len(state) - 1)
+    new_row = random.randint(0, len(state) - 1)
+
+    while new_row == state[col]:
+        new_row = random.randint(0, len(state) - 1)
+
+    next_state[col] = new_row
+
+    return next_state
+
+
+def simulated_annealing(n, T0=100, alpha=0.995,
+                        Tmin=0.01, max_restarts=100):
+
+    best_state = None
+    best_cost = float('inf')
+
+    for restart in range(max_restarts):
+
+        current = initial_state(n)
+        current_cost = compute_cost(current)
+
+        T = T0
+
+        if current_cost < best_cost:
+            best_state = current.copy()
+            best_cost = current_cost
+
+        while T > Tmin:
+
+            next_state = random_neighbour(current)
+            next_cost = compute_cost(next_state)
+
+            delta = current_cost - next_cost
+
+            if delta > 0:
+                current = next_state
+                current_cost = next_cost
+
+            else:
+                probability = math.exp(delta / T)
+
+                if random.random() < probability:
+                    current = next_state
+                    current_cost = next_cost
+
+            if current_cost < best_cost:
+                best_state = current.copy()
+                best_cost = current_cost
+
+            if current_cost == 0:
+                return current, restart + 1
+
+            T = alpha * T
+
+    if best_cost == 0:
+        return best_state, max_restarts
+
+    return None, max_restarts
+
+
+def print_board(state):
+
+    if state is None:
+        print("No solution found.")
         return
 
-    header = " | ".join(variables) + " || KB | Alpha"
-    print("\n" + header)
-    print("-" * len(header))
-    
-    entails = True
-    combinations = list(itertools.product([0, 1], repeat=len(variables)))
-    
-    for combo in combinations:
-        assignment = dict(zip(variables, combo))
-        
-        kb_val = evaluate_expression(kb_input, assignment)
-        alpha_val = evaluate_expression(alpha_input, assignment)
-        
-        row_str = " | ".join(str(assignment[v]) for v in variables)
-        print(f"{row_str} ||  {kb_val}  |   {alpha_val}")
-        
-        if kb_val == 1 and alpha_val == 0:
-            entails = False
+    n = len(state)
 
-    print("-" * len(header))
-    if entails:
-        print("\nResult: KB entails Alpha (KB |= Alpha) is TRUE.")
-    else:
-        print("\nResult: KB entails Alpha (KB |= Alpha) is FALSE.")
-    
+    for row in range(n):
+        line = ""
+
+        for col in range(n):
+            if state[col] == row:
+                line += " Q "
+            else:
+                line += " . "
+
+        print(line)
+
 
 if __name__ == "__main__":
-    check_entailment()
-    print("ANISH SARANATH \n 1WN24CS041")
+
+    print("Enter n:")
+    n = int(input())
+
+    print(f"Solving {n}-Queens using Simulated Annealing...")
+
+    solution, restarts = simulated_annealing(n)
+
+    if solution:
+        print("\nSolution found within schedule limitations:\n")
+        print_board(solution)
+
+        print("\nState Array Representation:", solution)
+
+    else:
+        print("\nNo solution found within the schedule limitations.")
+
+    print("ANISH SARANATH")
+    print("1WN24CS041")
